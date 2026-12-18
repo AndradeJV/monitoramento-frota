@@ -1,0 +1,19 @@
+# Dependências e builds
+node_modules/
+.next/
+.expo/
+*.tsbuildinfo
+.DS_Store
+
+# Projetos nativos gerados pelo Expo (CNG) — recriados com `expo prebuild`
+apps/mobile/ios/
+apps/mobile/android/
+
+# Segredos e configuração local (NUNCA versionar)
+.env
+.env.*
+!.env.example
+deploy/backups/
+
+# Material interno (estratégia comercial) — não publicar
+docs/interno/

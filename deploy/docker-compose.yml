@@ -1,0 +1,71 @@
+# Stack de produção de UMA prefeitura: banco + painel/API + HTTPS automático + backup diário.
+# Uso: cp .env.example .env  (preencha)  →  docker compose up -d --build
+name: frota
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: frota
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: frota
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U frota"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # Sem "ports": o banco não fica exposto na internet.
+
+  web:
+    build: ../apps/web
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://frota:${POSTGRES_PASSWORD}@db:5432/frota?schema=public
+      PUBLIC_URL: https://${DOMAIN:?defina DOMAIN no .env}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+
+  # Backup diário do banco, mantendo os últimos BACKUP_KEEP_DAYS dias em ./backups
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./backups:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: >
+      sh -c 'while true; do
+        f=/backups/frota-$$(date +%Y%m%d-%H%M).sql.gz;
+        pg_dump -h db -U frota frota | gzip > $$f && echo "backup ok: $$f";
+        find /backups -name "frota-*.sql.gz" -mtime +$$KEEP_DAYS -delete;
+        sleep 86400;
+      done'
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

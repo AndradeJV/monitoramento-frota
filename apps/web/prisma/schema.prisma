@@ -1,0 +1,121 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum VehicleType {
+  CARRO
+  AMBULANCIA
+  VIATURA // Guarda Civil, fiscalização
+  CAMINHAO // coleta, obras, pipa
+  ONIBUS // transporte escolar
+  VAN
+  MOTO
+  MAQUINA // trator, retroescavadeira
+}
+
+model Vehicle {
+  id          String        @id @default(cuid())
+  name        String // ex: "Ambulância 03"
+  plate       String        @unique
+  type        VehicleType   @default(CARRO)
+  driverId    String? // motorista atualmente responsável
+  driver      Driver?       @relation(fields: [driverId], references: [id], onDelete: SetNull)
+  deviceToken String?       @unique // token do celular pareado (null = nenhum celular)
+  pairedAt    DateTime?
+  // Turno: o app avisa quando começa/termina; lastSeenAt = último contato do celular.
+  shiftActive    Boolean   @default(false)
+  shiftStartedAt DateTime?
+  lastSeenAt     DateTime?
+  active      Boolean       @default(true)
+  createdAt   DateTime      @default(now())
+  positions   Position[]
+  pairings    PairingCode[]
+}
+
+model Driver {
+  id           String    @id @default(cuid())
+  name         String
+  registration String    @unique // matrícula na prefeitura
+  phone        String?
+  active       Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  vehicles     Vehicle[]
+}
+
+// Código temporário de pareamento (QR). Uso único, expira em minutos.
+model PairingCode {
+  id          String    @id // sha256 do código
+  vehicleId   String
+  vehicle     Vehicle   @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdById String?
+  createdAt   DateTime  @default(now())
+
+  @@index([vehicleId])
+}
+
+model Position {
+  id         BigInt   @id @default(autoincrement())
+  vehicleId  String
+  vehicle    Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  lat        Float
+  lng        Float
+  speed      Float? // m/s
+  heading    Float? // graus
+  accuracy   Float? // metros
+  recordedAt DateTime // horário do GPS no celular
+  receivedAt DateTime @default(now())
+
+  @@index([vehicleId, recordedAt])
+}
+
+enum Role {
+  ADMIN // gerencia operadores e veículos
+  OPERATOR // só acompanha o mapa
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  name         String
+  passwordHash String
+  role         Role      @default(OPERATOR)
+  active       Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  lastLoginAt  DateTime?
+  sessions     Session[]
+}
+
+model Session {
+  id        String   @id // sha256 do token do cookie (o token em si nunca é salvo)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  userAgent String?
+  ip        String?
+
+  @@index([userId])
+}
+
+// Trilha de auditoria (LGPD): quem fez o quê, quando e de onde.
+model AuditLog {
+  id        BigInt   @id @default(autoincrement())
+  userId    String? // null = ação do sistema ou do app do motorista
+  userName  String? // cópia do nome (o log sobrevive se o usuário for removido)
+  action    String // ex.: "login.ok", "vehicle.update", "history.view"
+  entity    String? // ex.: "Vehicle"
+  entityId  String?
+  details   Json?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([entity, entityId])
+}
